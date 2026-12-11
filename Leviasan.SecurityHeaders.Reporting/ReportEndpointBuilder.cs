@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using Leviasan.SecurityHeaders.Reporting.Internal;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -33,31 +35,45 @@ namespace Leviasan.SecurityHeaders.Reporting
         /// <remarks>
         /// The origins form the framework CORS policy of the endpoint (<see cref="Microsoft.AspNetCore.Cors.Infrastructure.CorsPolicyBuilder.WithOrigins"/>), which also allows
         /// the <c>POST</c> method and the <c>Content-Type</c> request header, and requires
-        /// <see cref="Microsoft.AspNetCore.Builder.CorsMiddlewareExtensions.UseCors(Microsoft.AspNetCore.Builder.IApplicationBuilder)"/> between routing and the endpoints. Specify an origin as the browser sends it
-        /// (<c>scheme://host[:port]</c> without a default port, path or trailing slash); the framework only lower-cases it and converts an internationalized host to punycode.
+        /// <see cref="Microsoft.AspNetCore.Builder.CorsMiddlewareExtensions.UseCors(Microsoft.AspNetCore.Builder.IApplicationBuilder)"/> between routing and the endpoints.
+        /// Each origin is converted to the form in which the browser sends it in the <c>Origin</c> header
+        /// (<see href="https://html.spec.whatwg.org/multipage/browsers.html#ascii-serialisation-of-an-origin">serialization of an origin</see>):
+        /// the scheme and host are lower-cased, an internationalized host is converted to its IDNA (punycode) form, and a default port and a trailing slash are removed
+        /// (<c>HTTPS://App.Example.com:443/</c> → <c>https://app.example.com</c>), so it matches the <c>Origin</c> header exactly.
         /// The receiver rejects a POST request from any other cross-origin <c>Origin</c> with <c>403</c>.
         /// The call can be repeated to add more origins; an empty array adds none. The origins are validated before any of them is added.
         /// </remarks>
         /// <param name="origins">The origins, for example <c>https://app.example.com</c>.</param>
-        /// <exception cref="ArgumentException">An element of <paramref name="origins"/> is empty, consists only of white-space characters, or is <c>*</c> (use <see cref="AllowAnyOrigin"/>).</exception>
+        /// <exception cref="ArgumentException">
+        /// An element of <paramref name="origins"/> is empty, consists only of white-space characters, or is <c>*</c> (use <see cref="AllowAnyOrigin"/>).
+        /// -or- An element of <paramref name="origins"/> is not an origin: it is not an absolute <c>http</c> or <c>https</c> URL with a host,
+        /// or it has user information, a path, a query or a fragment (for example <c>null</c>, <c>app.example.com</c>, <c>wss://app.example.com</c> or <c>https://app.example.com/reports</c>).
+        /// </exception>
         /// <exception cref="ArgumentNullException">The <paramref name="origins"/> or one of its elements is <see langword="null"/>.</exception>
         /// <exception cref="InvalidOperationException">Any origin was already allowed with <see cref="AllowAnyOrigin"/>.</exception>
         public ReportEndpointBuilder WithOrigins(params string[] origins)
         {
             ArgumentNullException.ThrowIfNull(origins);
-            foreach (string origin in origins)
+            string[] serialized = new string[origins.Length];
+            for (int index = 0; index < origins.Length; index++)
             {
+                string origin = origins[index];
                 ArgumentException.ThrowIfNullOrWhiteSpace(origin, nameof(origins)); // ArgumentNullException
                 if (origin == ReportingEndpointOptions.AnyOrigin)
                 {
                     throw new ArgumentException("Use AllowAnyOrigin to allow any origin", nameof(origins));
                 }
+                if (!TrySerializeOrigin(origin, out string? value))
+                {
+                    throw new ArgumentException($"The value '{origin}' must be an origin: an http or https URL with a host and an optional port, without user information, path, query or fragment", nameof(origins));
+                }
+                serialized[index] = value;
             }
             if (origins.Length > 0 && _options.AllowedOrigins.Contains(ReportingEndpointOptions.AnyOrigin))
             {
                 throw new InvalidOperationException("WithOrigins cannot be combined with AllowAnyOrigin");
             }
-            _options.AllowedOrigins.UnionWith(origins);
+            _options.AllowedOrigins.UnionWith(serialized);
             return this;
         }
         /// <summary>
@@ -154,6 +170,44 @@ namespace Leviasan.SecurityHeaders.Reporting
             return _handlers.Count == 0
                 ? throw new InvalidOperationException($"The endpoint '{endpoint.Name}' has no report handlers; call AddHandler")
                 : new(endpoint, _options, [.. _handlers]);
+        }
+        /// <summary>
+        /// Tries to convert an origin to the form in which the browser sends it in the <c>Origin</c> header.
+        /// </summary>
+        /// <remarks>
+        /// The <see href="https://html.spec.whatwg.org/multipage/browsers.html#ascii-serialisation-of-an-origin">serialization of an origin</see> is <c>scheme://host</c>
+        /// followed by <c>:port</c> only for a port that is not the default port of the scheme; the host is lower-case and, when internationalized, in its IDNA (punycode) form.
+        /// Only <c>http</c> and <c>https</c> are accepted: a document that delivers reports has one of these schemes, and the opaque origin <c>null</c> is not supported.
+        /// A trailing <c>/</c> is accepted and removed; user information, any other path, a query and a fragment are rejected, since they are not part of an origin.
+        /// </remarks>
+        /// <param name="origin">The origin to convert.</param>
+        /// <param name="serialized">When the method returns <see langword="true"/>, the serialized origin; otherwise, <see langword="null"/>.</param>
+        /// <returns><see langword="true"/> if <paramref name="origin"/> is an <c>http</c> or <c>https</c> origin; otherwise, <see langword="false"/>.</returns>
+        private static bool TrySerializeOrigin(string origin, [NotNullWhen(true)] out string? serialized)
+        {
+            serialized = null;
+            int separator = origin.IndexOf("://", StringComparison.Ordinal);
+            if (separator < 0 || origin.Contains('@', StringComparison.Ordinal))
+            {
+                return false;
+            }
+            // Only a trailing "/" may follow the host and port
+            ReadOnlySpan<char> afterScheme = origin.AsSpan(separator + 3);
+            int authorityEnd = afterScheme.IndexOfAny("/?#\\");
+            if (authorityEnd >= 0 && !afterScheme[authorityEnd..].TrimEnd().SequenceEqual("/"))
+            {
+                return false;
+            }
+            if (!Uri.TryCreate(origin, UriKind.Absolute, out Uri? uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+            {
+                return false;
+            }
+
+            string host = uri.HostNameType == UriHostNameType.Dns ? uri.IdnHost : uri.Host;
+            serialized = uri.IsDefaultPort
+                ? $"{uri.Scheme}://{host}"
+                : $"{uri.Scheme}://{host}:{uri.Port.ToString(CultureInfo.InvariantCulture)}";
+            return true;
         }
     }
 }

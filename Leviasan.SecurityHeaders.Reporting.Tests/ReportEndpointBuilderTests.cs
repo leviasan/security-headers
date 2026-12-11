@@ -61,6 +61,61 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
                 _ = e.AllowAnyOrigin();
             });
 
+        [Theory]
+        [InlineData("null")]
+        [InlineData("app.example")]
+        [InlineData("https:app.example")]
+        [InlineData("https://")]
+        [InlineData("https://bad host")]
+        [InlineData("wss://app.example")]
+        [InlineData("ftp://app.example")]
+        [InlineData("https://user@app.example")]
+        [InlineData("https://app.example/reports")]
+        [InlineData("https://app.example//")]
+        [InlineData("https://app.example?q=1")]
+        [InlineData("https://app.example/?q=1")]
+        [InlineData("https://app.example#f")]
+        [InlineData("https://app.example\\")]
+        public void WithOrigins_WhenElementIsNotOrigin_ThrowsArgumentException(string origin)
+        {
+            ArgumentException exception = Assert.Throws<ArgumentException>(() => Configure(e => e.WithOrigins("https://app.example", origin)));
+
+            Assert.Equal("origins", exception.ParamName);
+            Assert.Contains("must be an origin", exception.Message, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void WithOrigins_WhenElementIsNotOrigin_AddsNoOrigin()
+            => Configure(e =>
+            {
+                _ = Assert.Throws<ArgumentException>(() => e.WithOrigins("https://app.example", "https://app.example/reports"));
+                _ = e.AllowAnyOrigin();
+            });
+
+        // The browser sends the serialization of its origin (https://html.spec.whatwg.org/multipage/browsers.html#ascii-serialisation-of-an-origin),
+        // and the framework CORS policy compares it with the configured origins exactly.
+        [Theory]
+        [InlineData("https://app.example", "https://app.example")]
+        [InlineData("https://app.example:443", "https://app.example")]
+        [InlineData("https://app.example/", "https://app.example")]
+        [InlineData("HTTPS://App.Example:443/", "https://app.example")]
+        [InlineData("http://app.example:80", "http://app.example")]
+        [InlineData("https://app.example:8443/", "https://app.example:8443")]
+        [InlineData("https://приклад.укр", "https://xn--80aikifvh.xn--j1amh")]
+        [InlineData("http://127.0.0.1:5000/", "http://127.0.0.1:5000")]
+        public async Task WithOrigins_MatchesOriginInBrowserForm(string configured, string origin)
+        {
+            RecordingReportHandler handler = new();
+            using IHost host = await ReceiverTestHost.StartAsync(r => r.AddEndpoint("main", "/r", e => e.WithOrigins(configured).AddHandler(handler)));
+
+            HttpResponseMessage preflight = await ReceiverTestHost.PreflightAsync(host, "/r", origin);
+            HttpResponseMessage delivery = await ReceiverTestHost.SendAsync(host, HttpMethod.Post, "/r", ReceiverTestHost.Reports("""[{"type":"x","body":{}}]"""), origin);
+
+            Assert.Equal(origin, Assert.Single(preflight.Headers.GetValues("Access-Control-Allow-Origin")));
+            Assert.Equal(HttpStatusCode.NoContent, delivery.StatusCode);
+            _ = Assert.Single(handler.Received);
+        }
+
         [Fact]
         public void WithOrigins_WhenEmpty_AddsNoOrigin()
             => Configure(e => e.WithOrigins().AllowAnyOrigin());

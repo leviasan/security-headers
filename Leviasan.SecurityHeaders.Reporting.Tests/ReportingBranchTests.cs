@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -136,6 +137,53 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
             HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
 
             Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        }
+
+        // An origin is a (scheme, host, port) tuple (RFC 6454 §5): the browser omits the default port of the scheme from Origin.
+        [Theory]
+        [InlineData("https", "app.example", "https://app.example", HttpStatusCode.NoContent)]
+        [InlineData("https", "app.example:443", "https://app.example", HttpStatusCode.NoContent)]
+        [InlineData("http", "app.example:80", "http://app.example", HttpStatusCode.NoContent)]
+        [InlineData("https", "app.example:8443", "https://app.example:8443", HttpStatusCode.NoContent)]
+        [InlineData("https", "app.example:80", "https://app.example:80", HttpStatusCode.NoContent)]
+        [InlineData("http", "app.example:443", "http://app.example:443", HttpStatusCode.NoContent)]
+        [InlineData("https", "[::1]:443", "https://[::1]", HttpStatusCode.NoContent)]
+        [InlineData("https", "bücher.example:443", "https://xn--bcher-kva.example", HttpStatusCode.NoContent)]
+        [InlineData("https", "app.example:8443", "https://app.example", HttpStatusCode.Forbidden)]
+        [InlineData("https", "app.example:80", "https://app.example", HttpStatusCode.Forbidden)]
+        [InlineData("http", "app.example:443", "http://app.example", HttpStatusCode.Forbidden)]
+        [InlineData("http", "app.example", "https://app.example", HttpStatusCode.Forbidden)]
+        public async Task SameOrigin_IsComparedAsOriginTuple(string scheme, string host, string origin, HttpStatusCode expected)
+        {
+            using IHost server = new HostBuilder().ConfigureWebHost(web =>
+            {
+                _ = web.UseTestServer();
+                _ = web.ConfigureServices(services =>
+                {
+                    _ = services.AddRouting();
+                    _ = services.AddReporting(r => r.AddEndpoint("main", "/r", e => e.AddHandler(new NoopReportHandler())));
+                });
+                _ = web.Configure(app =>
+                {
+                    // Stands for the scheme and Host header of the request that reached the application
+                    _ = app.Use((context, next) =>
+                    {
+                        context.Request.Scheme = scheme;
+                        context.Request.Host = new HostString(host);
+                        return next(context);
+                    });
+                    _ = app.UseRouting();
+                    _ = app.UseEndpoints(e => e.MapReportReceivers());
+                });
+            }).Build();
+            await server.StartAsync(TestContext.Current.CancellationToken);
+            using HttpClient client = server.GetTestClient();
+            using HttpRequestMessage request = new(HttpMethod.Post, "/r") { Content = Json("[]") };
+            _ = request.Headers.TryAddWithoutValidation("Origin", origin);
+
+            HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+
+            Assert.Equal(expected, response.StatusCode);
         }
 
         [Fact]

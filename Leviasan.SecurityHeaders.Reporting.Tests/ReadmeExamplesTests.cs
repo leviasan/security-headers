@@ -400,19 +400,21 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
             Assert.Empty(recorder.Received);
         }
 
-        [Fact]
-        public async Task CorsExample_OriginWithDefaultPort_DoesNotMatchBrowserOrigin()
+        [Theory]
+        [InlineData(":443")]
+        [InlineData("/")]
+        public async Task CorsExample_OriginWithDefaultPortOrTrailingSlash_MatchesBrowserOrigin(string suffix)
         {
             RecordingReportHandler recorder = new("my-report");
-            await using WebApplication app = await StartCorsExampleAsync([AppOrigin + ":443"], recorder);
+            await using WebApplication app = await StartCorsExampleAsync([AppOrigin + suffix], recorder);
             using HttpClient client = CreateHttpsClient(app);
 
             using HttpResponseMessage preflight = await client.SendAsync(Preflight(AppOrigin), TestContext.Current.CancellationToken);
             using HttpResponseMessage post = await client.SendAsync(Post(AppOrigin), TestContext.Current.CancellationToken);
 
-            Assert.False(preflight.Headers.Contains("Access-Control-Allow-Origin"));
-            Assert.Equal(HttpStatusCode.Forbidden, post.StatusCode);
-            Assert.Empty(recorder.Received);
+            Assert.Equal(AppOrigin, Assert.Single(preflight.Headers.GetValues("Access-Control-Allow-Origin")));
+            Assert.Equal(HttpStatusCode.NoContent, post.StatusCode);
+            _ = Assert.Single(recorder.Received);
         }
 
         [Theory]

@@ -129,7 +129,7 @@ namespace Leviasan.SecurityHeaders.Reporting.Internal
         /// </summary>
         /// <param name="request">The HTTP request.</param>
         /// <returns>
-        /// <see langword="true"/> when the request has no <c>Origin</c> header, comes from the request's own origin, or comes from an origin allowed by the CORS policy;
+        /// <see langword="true"/> when the request has no <c>Origin</c> header, comes from the request's own origin (<see cref="GetRequestOrigin"/>), or comes from an origin allowed by the CORS policy;
         /// otherwise, <see langword="false"/>.
         /// </returns>
         private bool IsOriginAllowed(HttpRequest request)
@@ -140,7 +140,30 @@ namespace Leviasan.SecurityHeaders.Reporting.Internal
                 return true;
             }
             // Browsers also send Origin with same-origin POST requests
-            return string.Equals(origin, $"{request.Scheme}://{request.Host}", StringComparison.OrdinalIgnoreCase);
+            return string.Equals(origin, GetRequestOrigin(request), StringComparison.OrdinalIgnoreCase);
+        }
+        /// <summary>
+        /// Returns the origin of the request in the form in which the browser sends it in the <c>Origin</c> header:
+        /// <c>scheme://host</c>, followed by <c>:port</c> only for a port that is not the default port of the scheme.
+        /// </summary>
+        /// <remarks>
+        /// An origin is a (scheme, host, port) tuple (<see href="https://www.rfc-editor.org/rfc/rfc6454#section-5">RFC 6454 §5</see>),
+        /// so an <c>https</c> request with <c>Host: example.com:443</c> has the origin <c>https://example.com</c>; an internationalized host is in its IDNA (punycode) form.
+        /// Behind a proxy that terminates TLS, the scheme and host are those of the proxied request unless the forwarded headers are applied (<c>UseForwardedHeaders</c>).
+        /// </remarks>
+        /// <param name="request">The HTTP request.</param>
+        /// <returns>The serialized origin of the request.</returns>
+        private static string GetRequestOrigin(HttpRequest request)
+        {
+            HostString host = request.Host;
+            bool defaultPort = host.Port switch
+            {
+                null => true,
+                80 => string.Equals(request.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase),
+                443 => string.Equals(request.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase),
+                _ => false,
+            };
+            return $"{request.Scheme}://{(defaultPort ? new HostString(host.Host) : host).ToUriComponent()}";
         }
         /// <summary>
         /// Asynchronously reads the HTTP request body into a byte array while enforcing the configured maximum request body size.

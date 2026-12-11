@@ -206,14 +206,24 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
             Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         }
 
-        [Fact]
-        public async Task AllowedOrigin_WithDefaultPort_DoesNotMatchBrowserOrigin()
+        [Theory]
+        [InlineData("https://ok.example:443")]
+        [InlineData("https://ok.example/")]
+        public async Task AllowedOrigin_WithDefaultPortOrTrailingSlash_MatchesBrowserOrigin(string configured)
         {
-            using HttpClient client = await CreateClientAsync(e => e.WithOrigins("https://ok.example:443").AddHandler(new RecordingHandler()));
+            using HttpClient client = await CreateClientAsync(e => e.WithOrigins(configured).AddHandler(new RecordingHandler()));
 
             HttpResponseMessage response = await client.SendAsync(Post(ValidReport, origin: "https://ok.example"), TestContext.Current.CancellationToken);
 
-            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        }
+
+        [Fact]
+        public void AllowedOrigin_WithPath_Throws()
+        {
+            ServiceCollection services = new();
+
+            _ = Assert.Throws<ArgumentException>(() => services.AddReporting(r => r.AddEndpoint("a", "/r", e => e.WithOrigins("https://ok.example/app").AddHandler(new RecordingHandler()))));
         }
 
         [Fact]
@@ -428,6 +438,7 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
         [Theory]
         [InlineData("http://x.example/r")]
         [InlineData("file:///c:/r")]
+        [InlineData("wss://x.example/r")]
         public void AddExternalEndpoint_UntrustworthyUrl_Throws(string url)
         {
             ServiceCollection services = new();

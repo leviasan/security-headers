@@ -16,7 +16,7 @@
 ## Installation
 
 ```
-dotnet add package Leviasan.SecurityHeaders.Reporting --version 1.0.0
+dotnet add package Leviasan.SecurityHeaders.Reporting --version 1.0.1
 ```
 
 ## Namespaces
@@ -79,6 +79,7 @@ Call `UseReportingEndpoints()` early, before middleware that can short-circuit t
 The receivers are routed endpoints: call `MapReportReceivers()` after `UseRouting()`, inside `UseEndpoints` (or directly on `WebApplication`), so the middleware between `UseRouting()` and the endpoints runs for them:
 
 ```
+Forwarded Headers          <-- UseForwardedHeaders(), behind a proxy that terminates TLS
 Exception Handler
 HSTS
 HTTPS Redirect
@@ -103,18 +104,27 @@ Endpoints                  <-- MapReportReceivers(), then other endpoints
 | `AddExternalEndpoint(name, url)` | Advertised in the header only; reports are received by another service. |
 
 - `name` must be a valid RFC 9651 key (lowercase letters, digits, `_ - . *`, starting with a lowercase letter or `*`).
-- Absolute URLs must be potentially trustworthy (`https`/`wss`, or a loopback host such as `localhost`, `*.localhost`, `127.0.0.1`, `[::1]`). Relative references (`/path`, `//host/path`) are allowed and resolved by the browser against the response URL. `file:`, browser-specific authenticated schemes and browser-configured trusted origins are intentionally not treated as trustworthy.
+- Absolute URLs must use `https`, or `http` with a loopback host (`localhost`, `*.localhost`, an address in `127.0.0.0/8`, `[::1]`; an IPv4-mapped address such as `[::ffff:127.0.0.1]` is not loopback per Secure Contexts): the specification requires a potentially trustworthy URL, and reports are delivered with an HTTP `POST` request, so a `wss` URL, which is potentially trustworthy but cannot receive a `POST` request, throws `ArgumentException` too. Relative references (`/path`, `//host/path`) are allowed and resolved by the browser against the response URL. `file:`, browser-specific authenticated schemes and browser-configured trusted origins are intentionally not treated as trustworthy.
 - The browser processes the header only on a response from a potentially trustworthy origin (HTTPS or a loopback host); on a plain-HTTP page the header is ignored, so serve the site over HTTPS.
+- A URL that the browser cannot parse (for example `//bad host/r` or `//host:99999/r`) throws `ArgumentException`.
+- User information in a URL (`https://user:password@example.com/r`, `//user:password@example.com/r`) throws `ArgumentException`: the header is sent with every response, so the credentials would be exposed to every visitor.
+- The fragment is not advertised (`https://example.com/r#f` → `https://example.com/r`), since the browser does not send it when it delivers reports; a reference that consists of a fragment only (`#f`) throws `ArgumentException`.
 - Endpoint URLs are advertised in ASCII form, since the header value is an RFC 9651 string: the internationalized host of an absolute URL is converted to IDNA (`https://bücher.example/r` → `https://xn--bcher-kva.example/r`), and other non-ASCII characters are percent-encoded as UTF-8 (`/café` → `/caf%C3%A9`; browsers decode a percent-encoded host of `//host/path` before the IDNA conversion).
+- Endpoint URLs are advertised as valid [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986#section-4.1) URI-references, since the specification requires the browser to ignore an endpoint whose value is not one: characters that a URI-reference does not allow are percent-encoded (`/my reports` → `/my%20reports`, `/a|b` → `/a%7Cb`, likewise ``" < > ^ ` { }`` and `[ ]` outside an IPv6 host), a `%` that does not start a percent-encoded octet is encoded as `%25` (`/100%` → `/100%25`), and a `\` before the query is replaced with `/`, as the browser does (`/a\b` → `/a/b`). The receiving server decodes them to the same path.
 - Endpoint names must be unique, and so must the paths of local endpoints; duplicates throw `InvalidOperationException`.
 - `path` of a local endpoint is advertised in its escaped form and matched against the unescaped request path, ignoring case; sub-paths are not served.
 - An empty path (including `null`) throws `ArgumentException`; a path that does not start with `/` throws `ArgumentException` when converted to `PathString`.
+- `path` of a local endpoint must be a literal path that the browser posts to unchanged, so `AddEndpoint` throws `ArgumentException` when the unescaped path contains:
+  - `?`, `{` or `}`: the path is mapped as a route template, where `?` is not allowed and `{id}` is a route parameter that matches any segment;
+  - `#`: in a URL it starts the fragment (an external endpoint drops it), so it is not accepted as a path character either;
+  - an empty segment (`/a//b`, `//reports`): the route template does not allow it, and the browser treats a leading `//` as a host;
+  - a `.` or `..` segment (`/a/../r`, `/a/%2E%2E/r`): the browser removes it and posts to another path (`/r`).
 
 ### Endpoint policy (`ReportEndpointBuilder`)
 
 | Method | Default | Description |
 | --- | --- | --- |
-| `WithOrigins(params origins)` | same origin only | Adds origins allowed to deliver reports cross-origin; can be called repeatedly, an empty array adds none. A `null` array or element throws `ArgumentNullException`; an empty, whitespace or `*` element throws `ArgumentException` and no origin of the call is added; after `AllowAnyOrigin()` throws `InvalidOperationException`. See [CORS](#cors). |
+| `WithOrigins(params origins)` | same origin only | Adds origins allowed to deliver reports cross-origin; can be called repeatedly, an empty array adds none. Each origin is converted to the form the browser sends (`HTTPS://App.Example.com:443/` → `https://app.example.com`). A `null` array or element throws `ArgumentNullException`; an empty, whitespace or `*` element, or an element that is not an `http` or `https` origin (with user information, a path, a query or a fragment), throws `ArgumentException` and no origin of the call is added; after `AllowAnyOrigin()` throws `InvalidOperationException`. See [CORS](#cors). |
 | `AllowAnyOrigin()` | | Allows any origin. After `WithOrigins` has added an origin, throws `InvalidOperationException`. |
 | `WithMaxBodySize(bytes)` | 65536 | Maximum request body size. Must be positive. |
 | `WithMaxReports(count)` | 100 | Maximum number of reports in one request. Must be positive. |
@@ -252,14 +262,16 @@ Processing of a request with a handler-defined media type:
 
 ## Utilities
 
-`UriReferenceComparer.Instance` is a public `IEqualityComparer<string>` that compares URI references (absolute or relative) per RFC 3986 §6.2.2.1 using `Uri.Equals`:
+`UriReferenceComparer.Instance` is a public `IEqualityComparer<string>` that compares URI references (absolute or relative) per [RFC 3986 §6.2.2](https://www.rfc-editor.org/rfc/rfc3986#section-6.2.2), using `Uri.Equals` for the normalized values:
 
 - scheme and host are case-insensitive, while path and query stay case-sensitive (`/R` ≠ `/r`, `?a` ≠ `?A`);
 - the default port is ignored (`https://example.com:443/r` = `https://example.com/r`), other ports are significant;
-- dot-segments are removed (`/a/../r` = `/r`);
-- percent-encoding is normalized (`/%7Euser` = `/~user`, `/my%20r` = `/my r`);
+- dot-segments are removed, including percent-encoded ones (`/a/../r` = `/a/%2E%2E/r` = `/r`);
+- percent-encoding is normalized: the hexadecimal digits are case-insensitive (`/%2f` = `/%2F`), an encoded unreserved character equals the character (`/%7Euser` = `/~user`), and `/my%20r` = `/my r`; an encoded `/` is not a separator (`/a%2Fb` ≠ `/a/b`);
 - userinfo and fragment are ignored (`https://user@example.com/r#x` = `https://example.com/r`);
-- relative references are resolved against a common base and compared the same way; a relative reference never equals an absolute one (`/r` ≠ `https://example.com/r`).
+- relative references are equal only when they resolve to the same URI against any base URL, so references of different kinds are never equal (`r` ≠ `/r` ≠ `//host/r`, `?q` ≠ `/?q`: on the page `/a/page` they resolve to `/a/r`, `/r`, `https://host/r`, `/a/page?q` and `/?q`), and `..` segments that go above the base are kept (`../r` ≠ `r`, `a/../../r` = `../r`);
+- `\` before the query of a relative reference is `/`, as in the browser (`/a\b` = `/a/b`);
+- a relative reference never equals an absolute one (`/r` ≠ `https://example.com/r`); a string that is not a valid reference equals only itself.
 
 `GetHashCode` is consistent with `Equals`, so the comparer can be used with `HashSet<string>` and `Dictionary<string, T>`.
 
@@ -292,8 +304,17 @@ The headers follow the framework rules: `Access-Control-Allow-Origin: *` when an
 Requests without `Origin` and same-origin requests are accepted;
 cross-origin `POST` requests are accepted only for origins allowed by the policy, others get `403`
 (a CORS policy only tells the browser what it may read, so the receiver rejects such requests itself).
-Specify origins as the browser sends them, `scheme://host[:port]` without a default port, path or trailing slash: the framework lower-cases them and converts an
-internationalized host to punycode, then compares them with the `Origin` header exactly (`https://app.example.com:443` does not match `https://app.example.com`).
+The CORS policy compares the `Origin` header with the allowed origins exactly, so `WithOrigins` converts each origin to the form in which the browser sends it
+([serialization of an origin](https://html.spec.whatwg.org/multipage/browsers.html#ascii-serialisation-of-an-origin)): the scheme and host are lower-cased,
+an internationalized host is converted to punycode, and a default port and a trailing slash are removed
+(`HTTPS://App.Example.com:443/` → `https://app.example.com`, `https://bücher.example` → `https://xn--bcher-kva.example`).
+A value that is not an `http` or `https` origin throws `ArgumentException`: for example `null`, `app.example.com`, `wss://app.example.com`,
+`https://user@app.example.com` or `https://app.example.com/reports` (an origin has no path, query or fragment).
+
+A request is same-origin when its `Origin` equals the origin of the request: the scheme and the `Host` header without the default port of the scheme,
+since an origin is a scheme, host and port ([RFC 6454 §5](https://www.rfc-editor.org/rfc/rfc6454#section-5)); an `https` request with `Host: app.example.com:443`
+has the origin `https://app.example.com`. Behind a proxy or load balancer that terminates TLS, call `UseForwardedHeaders()` first in the pipeline:
+otherwise the scheme of the request is `http`, it does not match the `https` origin that the browser sends, and same-origin reports get `403`.
 
 Example: reports from another origin:
 
@@ -318,7 +339,8 @@ Common mistakes:
 | Mistake | Result |
 | --- | --- |
 | `UseCors()` missing, or not between `UseRouting()` and the endpoints | Requests to a cross-origin endpoint fail with `InvalidOperationException` ("contains CORS metadata, but a middleware was not found that supports CORS"). |
-| Origin specified with a default port, path or trailing slash | It never matches the browser's `Origin`: the preflight gets no CORS headers, so the reports are not sent. |
+| Origin specified with a path, query, fragment or user information (`https://app.example.com/reports`) | `WithOrigins` throws `ArgumentException`: an origin consists of the scheme, host and port only. A default port and a trailing slash are accepted and removed. |
+| A proxy terminates TLS, and `UseForwardedHeaders()` is not called | Same-origin reports get `403`: the scheme of the request is `http`, while the browser sends an `https` `Origin`. |
 
 Same-origin reports need no preflight, so an endpoint without `WithOrigins` or `AllowAnyOrigin` has no CORS policy and needs no `UseCors()`;
 a preflight sent to it gets `405`.
@@ -339,7 +361,9 @@ but the `403` check still uses the endpoint's origins.
 
 - [Reporting API](https://www.w3.org/TR/2025/WD-reporting-1-20250611): report format, `application/reports+json`, `Reporting-Endpoints`, delivery.
 - [RFC 9651](https://www.rfc-editor.org/rfc/rfc9651) (Structured Field Values): endpoint names and the `Reporting-Endpoints` dictionary.
-- [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986): URI references of endpoints.
-- [Secure Contexts](https://www.w3.org/TR/2023/CRD-secure-contexts-20231110/#is-origin-trustworthy): endpoint URLs must be potentially trustworthy.
-- [RFC 6454](https://www.rfc-editor.org/rfc/rfc6454): the origin concept; CORS itself is applied by the ASP.NET Core CORS engine.
+- [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986): URI references of endpoints (the advertised value is a valid URI-reference) and their comparison (`UriReferenceComparer`).
+- [Secure Contexts](https://www.w3.org/TR/2023/CRD-secure-contexts-20231110/#is-origin-trustworthy): endpoint URLs must be potentially trustworthy (`https`, or a loopback host: `localhost`, `*.localhost`, `127.0.0.0/8`, `::1`).
+- [Fetch](https://fetch.spec.whatwg.org/): reports are delivered with a CORS-mode `POST` request, so an endpoint URL must use `https` or `http` (not `wss`), the browser sends `Origin` also to a same-origin endpoint, and a cross-origin endpoint gets a preflight.
+- [URL Standard](https://url.spec.whatwg.org/): how the browser parses an endpoint URL (`\` before the query is `/`, dot-segments are removed, a percent-encoded host is decoded).
+- [RFC 6454](https://www.rfc-editor.org/rfc/rfc6454) and the [HTML serialization of an origin](https://html.spec.whatwg.org/multipage/browsers.html#ascii-serialisation-of-an-origin): the origins of `WithOrigins` and the same-origin check of the receiver; CORS itself is applied by the ASP.NET Core CORS engine.
 - [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259): JSON syntax, including the optional UTF-8 BOM.
