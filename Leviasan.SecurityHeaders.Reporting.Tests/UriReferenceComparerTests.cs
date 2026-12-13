@@ -45,6 +45,9 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
             { "/a\\b", "/a/b" },
             { "a\\b", "a/b" },
             { "/\\example.com/r", "//example.com/r" },
+            { "/%3f", "/%3F" },
+            { "/%26", "/%26" },
+            { "/%3d", "/%3D" },
         };
 
         public static TheoryData<string, string> Different => new()
@@ -71,6 +74,16 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
             { "../r", "r" },
             { "../../r", "../r" },
             { "//example.com/r", "/r" },
+            // RFC 3986 §6.2.2.2: percent-encoded reserved characters
+            // must not be decoded because they may act as delimiters.
+            { "https://example.com/a%3Fb", "https://example.com/a?b" },
+            { "https://example.com/a%23b", "https://example.com/a#b" },
+            { "https://example.com/a%40b", "https://example.com/a@b" },
+            { "https://example.com/a%3Ab", "https://example.com/a:b" },
+            { "https://example.com/a%26b", "https://example.com/a&b" },
+            { "https://example.com/a%3Db", "https://example.com/a=b" },
+            { "https://example.com/a%2Bb", "https://example.com/a+b" },
+            { "https://example.com/a%3Bb", "https://example.com/a;b" }
         };
 
         [Fact]
