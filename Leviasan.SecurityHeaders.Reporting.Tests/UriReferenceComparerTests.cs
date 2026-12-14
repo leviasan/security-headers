@@ -111,6 +111,15 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
         
             // Dot-segments in query are not normalized as path segments
             { "/a/b?path=/../c", "/a/b?path=/c" },
+
+            // Empty path segments must be preserved
+            { "/a//b", "/a/b" },
+            
+            // Only complete "." and ".." segments are dot-segments
+            { "/a/.../b", "/a/b" },
+            { "/a/..../b", "/a/b" },
+            { "/a/.hidden/b", "/a/b" },
+            { "/a/..hidden/b", "/a/b" },
         };
 
         [Fact]
