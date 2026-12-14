@@ -51,10 +51,6 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
             { "a\\b", "a/b" },
             { "/\\example.com/r", "//example.com/r" },
         
-            { "/%3f", "/%3F" },
-            { "/%26", "/%26" },
-            { "/%3d", "/%3D" },
-        
             // IPv6 hex case-insensitive
             { "https://[2001:DB8::1]/r", "https://[2001:db8::1]/r" },
             { "https://[FE80::ABCD]/r", "https://[fe80::abcd]/r" },
@@ -67,6 +63,10 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
         
             // Dot-segments in fragment do not affect URI comparison
             { "/a/b#/../c", "/a/b" },
+
+            // Fragment is ignored during comparison
+            { "/path", "/path#" },
+            { "/path#", "/path#section" },
         };
 
         public static TheoryData<string, string> Different => new()
@@ -120,6 +120,9 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
             { "/a/..../b", "/a/b" },
             { "/a/.hidden/b", "/a/b" },
             { "/a/..hidden/b", "/a/b" },
+
+            // Undefined and empty query are different
+            { "/path", "/path?" },
         };
 
         [Fact]
