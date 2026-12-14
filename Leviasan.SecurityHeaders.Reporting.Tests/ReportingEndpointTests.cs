@@ -225,5 +225,13 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
         [InlineData("https://[FE80::ABCD]/r", "https://[fe80::abcd]/r")]
         public async Task Declare_WhenHostIsIPv6_NormalizesHost(string input, string expected)
             => Assert.Equal($"main=\"{expected}\"", await HeaderAsync("main", input));
+
+        [Theory]
+        [InlineData("https://2001:db8::1/r")]
+        [InlineData("https://[2001:db8::1/r")]
+        [InlineData("https://2001:db8::1]/r")]
+        [InlineData("https://[]/r")]
+        public void Declare_WhenIPv6LiteralIsMalformed_ThrowsArgumentException(string url)
+            => Assert.Throws<ArgumentException>(() => Declare("main-endpoint", url));
     }
 }
