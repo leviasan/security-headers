@@ -219,5 +219,11 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
             Assert.Equal("path", exception.ParamName);
             Assert.Contains("https URL", exception.Message, StringComparison.Ordinal);
         }
+
+        [Theory]
+        [InlineData("https://[2001:DB8::1]/r", "https://[2001:db8::1]/r")]
+        [InlineData("https://[FE80::ABCD]/r", "https://[fe80::abcd]/r")]
+        public async Task Declare_WhenHostIsIPv6_NormalizesHost(string input, string expected)
+            => Assert.Equal($"main=\"{expected}\"", await HeaderAsync("main", input));
     }
 }
