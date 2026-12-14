@@ -48,6 +48,9 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
             { "/%3f", "/%3F" },
             { "/%26", "/%26" },
             { "/%3d", "/%3D" },
+            // IPv6 hexadecimal letters are case-insensitive
+            { "https://[2001:DB8::1]/r", "https://[2001:db8::1]/r" },
+            { "https://[FE80::ABCD]/r", "https://[fe80::abcd]/r" },
         };
 
         public static TheoryData<string, string> Different => new()
