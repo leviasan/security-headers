@@ -51,6 +51,15 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
             // IPv6 hexadecimal letters are case-insensitive
             { "https://[2001:DB8::1]/r", "https://[2001:db8::1]/r" },
             { "https://[FE80::ABCD]/r", "https://[fe80::abcd]/r" },
+            // relative references that resolve to the same URI only against some base URIs (on the page /page or /a/page)
+            { "/a/.", "/a/" },
+            { "/a/..", "/" },
+            { "a/.", "a/" },
+            { "a/..", "./" },
+            { "/a/b/../../c", "/c" },
+            { "/a/./b/../c", "/a/c" },
+            { "/a/b?path=/../c", "/a/b?path=/../c" },
+            { "/a/b#/../c", "/a/b#/../c" },
         };
 
         public static TheoryData<string, string> Different => new()
@@ -86,7 +95,9 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
             { "https://example.com/a%26b", "https://example.com/a&b" },
             { "https://example.com/a%3Db", "https://example.com/a=b" },
             { "https://example.com/a%2Bb", "https://example.com/a+b" },
-            { "https://example.com/a%3Bb", "https://example.com/a;b" }
+            { "https://example.com/a%3Bb", "https://example.com/a;b" },
+            // relative references that resolve to different URIs against any base
+            { "a/b/../../c", "../c" },
         };
 
         [Fact]
