@@ -67,6 +67,16 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
             // Fragment is ignored during comparison
             { "/path", "/path#" },
             { "/path#", "/path#section" },
+
+            // RFC 3986 §5.4.2 - redundant dot-segments
+            { "./../r", "../r" },
+            { "./r/.", "r/" },
+            { "r/./s", "r/s" },
+            { "r/../s", "s" },
+            
+            // Dot-segments with ordinary path parameters
+            { "r;x=1/./s", "r;x=1/s" },
+            { "r;x=1/../s", "s" },
         };
 
         public static TheoryData<string, string> Different => new()
@@ -123,6 +133,9 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
 
             // Undefined and empty query are different
             { "/path", "/path?" },
+
+            // A scheme-bearing reference is not a relative-path reference
+            { "http:g", "g" },
         };
 
         [Fact]
