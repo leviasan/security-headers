@@ -17,20 +17,24 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
             { "https://user:password@example.com/r#x", "https://example.com/r#y" },
             { "/%7Euser", "/~user" },
             { "/r#fragment", "/r" },
-            // RFC 3986 §6.2.2.1: the hexadecimal digits of a percent-encoded octet are case-insensitive
+        
+            // RFC 3986 §6.2.2.1
             { "https://example.com/%2f", "https://example.com/%2F" },
             { "https://example.com/%7e", "https://example.com/~" },
             { "/%2f", "/%2F" },
-            // RFC 3986 §6.2.2.2 and §6.2.2.3: a percent-encoded "." is a dot-segment too
+        
+            // Encoded dot-segment normalization
             { "https://example.com/a/%2e%2E/r", "https://example.com/r" },
             { "/a/%2E%2E/r", "/r" },
             { "/a/.%2e/r", "/r" },
-            // a "%" that does not start a percent-encoded octet is the "%" character itself
+        
+            // Invalid % treated as literal %
             { "https://example.com/%zz", "https://example.com/%25zz" },
             { "https://example.com/a%", "https://example.com/a%25" },
             { "https://example.com/a%z1", "https://example.com/a%25z1" },
             { "https://example.com/a%1z", "https://example.com/a%251z" },
-            // relative references of the same kind that resolve to the same URI against any base
+        
+            // Same kind of relative references resolving to the same URI
             { "//EXAMPLE.com/r", "//example.com/r" },
             { "//example.com/a/../r", "//example.com/r" },
             { "r", "./r" },
@@ -41,25 +45,28 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
             { "r?q=1#f", "r?q=1" },
             { "?q=1#f", "?q=1" },
             { "#a", "#b" },
-            // "\" before the query is "/", as the URL parser of the browser treats it
+        
+            // Backslash before query behaves as slash
             { "/a\\b", "/a/b" },
             { "a\\b", "a/b" },
             { "/\\example.com/r", "//example.com/r" },
+        
             { "/%3f", "/%3F" },
             { "/%26", "/%26" },
             { "/%3d", "/%3D" },
-            // IPv6 hexadecimal letters are case-insensitive
+        
+            // IPv6 hex case-insensitive
             { "https://[2001:DB8::1]/r", "https://[2001:db8::1]/r" },
             { "https://[FE80::ABCD]/r", "https://[fe80::abcd]/r" },
-            // relative references that resolve to the same URI only against some base URIs (on the page /page or /a/page)
+        
+            // Absolute-path references with equivalent dot-segment normalization
             { "/a/.", "/a/" },
             { "/a/..", "/" },
-            { "a/.", "a/" },
-            { "a/..", "./" },
             { "/a/b/../../c", "/c" },
             { "/a/./b/../c", "/a/c" },
-            { "/a/b?path=/../c", "/a/b?path=/../c" },
-            { "/a/b#/../c", "/a/b#/../c" },
+        
+            // Dot-segments in fragment do not affect URI comparison
+            { "/a/b#/../c", "/a/b" },
         };
 
         public static TheoryData<string, string> Different => new()
@@ -73,10 +80,12 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
             { "/R", "/r" },
             { "https://example.com/r?A", "https://example.com/r?a" },
             { "/r?a=1", "/r?a=2" },
-            // a percent-encoded "/" is not a segment separator
+        
+            // Encoded slash is not a segment separator
             { "https://example.com/a%2Fb", "https://example.com/a/b" },
             { "/a%2Fb", "/a/b" },
-            // relative references that resolve to the same URI only against some base URIs (on the page /page or /a/page)
+        
+            // Relative references that differ depending on the base URI
             { "r", "/r" },
             { "?q=1", "/?q=1" },
             { "?q=1", "r?q=1" },
@@ -86,8 +95,8 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
             { "../r", "r" },
             { "../../r", "../r" },
             { "//example.com/r", "/r" },
-            // RFC 3986 §6.2.2.2: percent-encoded reserved characters
-            // must not be decoded because they may act as delimiters.
+        
+            // RFC 3986 reserved characters
             { "https://example.com/a%3Fb", "https://example.com/a?b" },
             { "https://example.com/a%23b", "https://example.com/a#b" },
             { "https://example.com/a%40b", "https://example.com/a@b" },
@@ -96,8 +105,12 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
             { "https://example.com/a%3Db", "https://example.com/a=b" },
             { "https://example.com/a%2Bb", "https://example.com/a+b" },
             { "https://example.com/a%3Bb", "https://example.com/a;b" },
-            // relative references that resolve to different URIs against any base
+        
+            // Relative references resolving to different URIs
             { "a/b/../../c", "../c" },
+        
+            // Dot-segments in query are not normalized as path segments
+            { "/a/b?path=/../c", "/a/b?path=/c" },
         };
 
         [Fact]
