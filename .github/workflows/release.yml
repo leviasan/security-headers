@@ -1,10 +1,11 @@
 name: Release
 
 # One tag per package: <Name>-v<Version>, where the project is Leviasan.SecurityHeaders.<Name>/Leviasan.SecurityHeaders.<Name>.csproj
-# Examples: Reporting-v1.0.0, ContentSecurityPolicy-v1.2.0, ContentSecurityPolicy-v2.0.0-preview.1
+# Examples: Reporting-v1.0.0, Reporting-v2.0.0-preview.1
+
 on:
   push:
-    tags: [ '*-v[0-9]+.[0-9]+.[0-9]+*' ]
+    tags: [ '*-v*' ]
 
 jobs:
   publish:
@@ -26,13 +27,20 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          if [[ ! "$TAG" =~ ^([A-Z][A-Za-z0-9]*)-v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
-            echo "Tag $TAG must have the form <Name>-v<Version>, for example Reporting-v1.0.0"
+          SEMVER_REGEX='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?'
+          TAG_REGEX="^([A-Z][A-Za-z0-9]*)-v($SEMVER_REGEX)$"
+          if [[ ! "$TAG" =~ $TAG_REGEX ]]; then
+            echo "Tag $TAG must have the form <Name>-v<SemVer>, for example Reporting-v1.0.0"
             exit 1
           fi
           NAME="Leviasan.SecurityHeaders.${BASH_REMATCH[1]}"
           VERSION="${BASH_REMATCH[2]}"
-          PRERELEASE=$([ -n "${BASH_REMATCH[3]}" ] && echo true || echo false)
+          PRERELEASE_SUFFIX="${BASH_REMATCH[6]}"
+          if [[ -n "$PRERELEASE_SUFFIX" ]]; then
+            PRERELEASE=true
+          else
+            PRERELEASE=false
+          fi
           PROJECT="$NAME/$NAME.csproj"
           if [ ! -f "$PROJECT" ]; then
             echo "Tag $TAG refers to $PROJECT, which does not exist"
@@ -49,7 +57,7 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          git fetch origin master
+          git fetch origin +refs/heads/master:refs/remotes/origin/master
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
             echo "Tag $TAG must point to a commit on master"
             exit 1
@@ -62,6 +70,10 @@ jobs:
           EXPECTED: ${{ steps.package.outputs.version }}
         run: |
           VERSION=$(dotnet msbuild "$PROJECT" -getProperty:Version)
+          if [ -z "$VERSION" ]; then
+            echo "Could not resolve Version for $PROJECT"
+            exit 1
+          fi
           if [ "$VERSION" != "$EXPECTED" ]; then
             echo "Tag $TAG does not match version $VERSION of $PROJECT"
             exit 1
@@ -91,6 +103,6 @@ jobs:
       - name: create github release
         uses: softprops/action-gh-release@v3
         with:
-          name: ${{ steps.package.outputs.name }} ${{ steps.package.outputs.version }}
+          name: ${{ github.ref_name }}
           prerelease: ${{ steps.package.outputs.prerelease == 'true' }}
           files: ./artifacts/*
