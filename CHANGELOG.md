@@ -10,6 +10,11 @@ Changes are grouped by package, newest version first.
 
 ## Leviasan.SecurityHeaders.Reporting
 
+### [1.0.2] - YYYY-MM-DD
+
+#### Changed
+- Update NuGet dependencies to the latest versions, including `Leviasan.StructuredFieldValues` 1.2.0.
+
 ### [1.0.1] - 2026-12-11
 
 #### Fixed

@@ -41,3 +41,6 @@ jobs:
           files: ./coverage/**/*.junit.xml
           report_type: test_results
           token: ${{ secrets.CODECOV_TOKEN }}
+
+      - name: pack (API compatibility check)
+        run: dotnet pack "${{ steps.package.outputs.project }}" --configuration Release --no-build --output ./artifacts
