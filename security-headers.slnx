@@ -10,6 +10,7 @@
     <File Path="CONTRIBUTING.md" />
     <File Path="global.json" />
     <File Path="LICENSE" />
+    <File Path="README.md" />
     <File Path="SECURITY.md" />
   </Folder>
   <Project Path="Leviasan.SecurityHeaders.Reporting.Tests/Leviasan.SecurityHeaders.Reporting.Tests.csproj" />

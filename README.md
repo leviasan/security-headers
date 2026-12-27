@@ -13,8 +13,6 @@ Libraries that add HTTP security headers and the related reporting to ASP.NET Co
 |---|---|---|
 | [Leviasan.SecurityHeaders.Reporting](Leviasan.SecurityHeaders.Reporting/README.md) | [![NuGet](https://img.shields.io/nuget/v/Leviasan.SecurityHeaders.Reporting.svg)](https://www.nuget.org/packages/Leviasan.SecurityHeaders.Reporting) | [W3C Reporting API](https://www.w3.org/TR/2025/WD-reporting-1-20250611): the `Reporting-Endpoints` header and receivers of delivered reports |
 
-Usage and API of a package are described in its README.
-
 ## Roadmap
 
 | Header | Purpose | Status |

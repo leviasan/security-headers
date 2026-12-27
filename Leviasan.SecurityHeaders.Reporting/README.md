@@ -2,10 +2,6 @@
 
 [![NuGet](https://img.shields.io/nuget/v/Leviasan.SecurityHeaders.Reporting.svg)](https://www.nuget.org/packages/Leviasan.SecurityHeaders.Reporting)
 [![Downloads](https://img.shields.io/nuget/dt/Leviasan.SecurityHeaders.Reporting.svg)](https://www.nuget.org/packages/Leviasan.SecurityHeaders.Reporting)
-[![License: MIT](https://img.shields.io/github/license/leviasan/security-headers.svg)](https://github.com/leviasan/security-headers/blob/master/LICENSE)
-[![CI](https://github.com/leviasan/security-headers/actions/workflows/ci.yml/badge.svg)](https://github.com/leviasan/security-headers/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/leviasan/security-headers/graph/badge.svg)](https://codecov.io/gh/leviasan/security-headers)
-[![.NET](https://img.shields.io/badge/.NET-10.0-512BD4.svg)](https://dotnet.microsoft.com/)
 [![Reporting API](https://img.shields.io/badge/W3C-Reporting%20API-blue.svg)](https://www.w3.org/TR/2025/WD-reporting-1-20250611)
 
 [Reporting API](https://www.w3.org/TR/2025/WD-reporting-1-20250611) support for ASP.NET Core:
