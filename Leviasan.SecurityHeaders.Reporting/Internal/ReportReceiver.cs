@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -9,6 +10,7 @@ using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
+using Leviasan.StructuredFieldValues;
 
 namespace Leviasan.SecurityHeaders.Reporting.Internal
 {
@@ -16,13 +18,45 @@ namespace Leviasan.SecurityHeaders.Reporting.Internal
     /// Processes incoming report delivery requests, rejects origins not allowed by the endpoint CORS policy, validates content type and payload limits, parses report envelopes, and dispatches them to registered handlers.
     /// </summary>
     /// <remarks>
-    /// The receiver is mapped for POST only. The framework CORS middleware answers the preflight requests and writes the CORS response headers.
+    ///     <para>
+    ///         The receiver is mapped for POST only. The framework CORS middleware answers the preflight requests and writes the CORS response headers.
+    ///     </para>
+    ///     <para>
+    ///         A delivery is rejected as a whole only when it cannot be read at all: the body is too large, is not valid JSON or is not an array.
+    ///         A malformed report, and the reports that have a handler but are over the limit per request, are left out and the rest is processed,
+    ///         since the browser treats any response other than 2xx as a failure of the whole delivery.
+    ///     </para>
+    ///     <para>
+    ///         Every rejection and every left out report is logged as a warning with the endpoint name and counters only, never with the content of a report.
+    ///     </para>
+    ///     <para>
+    ///         Reports of a type without a handler are accepted and ignored, which is also the only sign of a handler whose type is misspelled.
+    ///         So the first report of each such type is logged at the information level, for a limited number of types and only when the type is a short token.
+    ///     </para>
     /// </remarks>
+    /// <param name="name">The name of the reporting endpoint, used in diagnostic messages.</param>
     /// <param name="options">The reporting configuration.</param>
     /// <param name="handlers">The report handlers grouped by report type.</param>
     /// <param name="logger">The logger used to write diagnostic messages.</param>
-    internal sealed class ReportReceiver(ReportingEndpointOptions options, IEnumerable<IReportHandler> handlers, ILogger logger)
+    internal sealed class ReportReceiver(string name, ReportingEndpointOptions options, IEnumerable<IReportHandler> handlers, ILogger logger)
     {
+        /// <summary>
+        /// The maximum length of a report type that is announced as having no handler.
+        /// </summary>
+        [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+        private const int MaxAnnouncedTypeLength = 64;
+        /// <summary>
+        /// The maximum number of report types that are announced as having no handler.
+        /// </summary>
+        /// <remarks>The type comes from the request, so without the limit a client could write a line to the log with every request and make the set grow without bound.</remarks>
+        [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+        private const int MaxAnnouncedTypes = 20;
+
+        /// <summary>
+        /// The name of the reporting endpoint, used in diagnostic messages.
+        /// </summary>
+        [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+        private readonly string _name = name;
         /// <summary>
         /// The reporting configuration options.
         /// </summary>
@@ -43,6 +77,11 @@ namespace Leviasan.SecurityHeaders.Reporting.Internal
         /// </summary>
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         private readonly CorsPolicy? _corsPolicy = options.CreateCorsPolicy();
+        /// <summary>
+        /// The report types that have been announced as having no handler; also the lock that guards the set.
+        /// </summary>
+        [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+        private readonly HashSet<string> _announcedTypes = [with(StringComparer.Ordinal)];
 
         /// <summary>
         /// Processes an incoming report delivery, rejects origins that are not allowed, validates content type and
@@ -51,13 +90,13 @@ namespace Leviasan.SecurityHeaders.Reporting.Internal
         /// <remarks>
         /// Responds with:
         /// <list type="bullet">
-        /// <item><see cref="StatusCodes.Status204NoContent"/> when the reports were processed (including reports of a type without a handler, which are ignored);</item>
-        /// <item><see cref="StatusCodes.Status400BadRequest"/> when the payload is not valid JSON or does not match the expected format;</item>
+        /// <item><see cref="StatusCodes.Status204NoContent"/> when the reports were processed (including reports of a type without a handler, which are ignored, and a delivery from which malformed reports or reports over the limit per request were left out);</item>
+        /// <item><see cref="StatusCodes.Status400BadRequest"/> when the payload is not valid JSON, or is not an array of reports (an object, for a handler-defined media type);</item>
         /// <item><see cref="StatusCodes.Status403Forbidden"/> when the origin is neither the request's own origin nor allowed by the CORS policy;</item>
-        /// <item><see cref="StatusCodes.Status413PayloadTooLarge"/> when the body exceeds the size limit or the report count exceeds the configured maximum;</item>
+        /// <item><see cref="StatusCodes.Status413PayloadTooLarge"/> when the body exceeds the size limit;</item>
         /// <item><see cref="StatusCodes.Status415UnsupportedMediaType"/> when the content type is missing, invalid, or neither <see cref="MediaTypeNames.ReportsJson"/> nor a media type declared by a registered <see cref="IReportHandler"/>.</item>
         /// </list>
-        /// Handler exceptions are logged and do not change the response status.
+        /// Handler exceptions are logged and do not change the response status. Responses 400 and 413 are logged as warnings.
         /// </remarks>
         /// <param name="context">The HTTP context associated with the current request.</param>
         /// <returns>A task that represents the asynchronous request-processing operation.</returns>
@@ -87,14 +126,14 @@ namespace Leviasan.SecurityHeaders.Reporting.Internal
             // Validate the request body size against the configured maximum limit
             if (context.Request.ContentLength > _options.MaxRequestBodySize)
             {
-                context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+                context.Response.StatusCode = RejectTooLarge();
                 return;
             }
             // Read the request body into a byte array while enforcing the maximum size limit
             byte[]? body = await ReadBodyAsync(context.Request);
             if (body is null)
             {
-                context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+                context.Response.StatusCode = RejectTooLarge();
                 return;
             }
             // Parse the request body into report envelopes: standard reports for application/reports+json, a single handler-defined object otherwise
@@ -188,11 +227,36 @@ namespace Leviasan.SecurityHeaders.Reporting.Internal
             return buffer.ToArray();
         }
         /// <summary>
-        /// Parses a <see cref="MediaTypeNames.ReportsJson"/> body (for <see cref="IReportHandler"/>) into report envelopes and validates the payload format and size constraints.
+        /// Logs the rejection of a delivery whose body exceeds the size limit.
         /// </summary>
+        /// <returns><see cref="StatusCodes.Status413PayloadTooLarge"/>.</returns>
+        private int RejectTooLarge()
+        {
+            _logger.LogWarning("Reporting endpoint '{EndpointName}' rejected a delivery with 413: the body is larger than the limit of {MaxBodySize} bytes", _name, _options.MaxRequestBodySize);
+            return StatusCodes.Status413PayloadTooLarge;
+        }
+        /// <summary>
+        /// Logs the rejection of a delivery whose body cannot be read as reports.
+        /// </summary>
+        /// <param name="reason">The reason of the rejection; a constant text that has no part of the body.</param>
+        /// <returns><see cref="StatusCodes.Status400BadRequest"/>.</returns>
+        private int RejectMalformed(string reason)
+        {
+            _logger.LogWarning("Reporting endpoint '{EndpointName}' rejected a delivery with 400: {Reason}", _name, reason);
+            return StatusCodes.Status400BadRequest;
+        }
+        /// <summary>
+        /// Parses a <see cref="MediaTypeNames.ReportsJson"/> body (for <see cref="IReportHandler"/>) into the report envelopes to dispatch.
+        /// </summary>
+        /// <remarks>
+        /// A malformed array element is skipped. A report of a type without a handler is left out without reading its body, since it is accepted and ignored.
+        /// Of the reports that have a handler, the first ones up to the configured maximum per request are returned and the rest are dropped,
+        /// so neither malformed elements nor reports without a handler take the place of a report that can be handled.
+        /// Skipped and dropped reports are logged as one warning per delivery; a type without a handler is announced once at the information level.
+        /// </remarks>
         /// <param name="body">UTF-8 JSON payload expected to contain an array of report objects.</param>
-        /// <param name="reports">When the method returns, contains the parsed report envelopes; otherwise contains an empty list.</param>
-        /// <returns>An HTTP status code indicating the parse result: 204 for a valid payload, 400 for invalid JSON or schema violations, or 413 when the report count exceeds the configured limit.</returns>
+        /// <param name="reports">When the method returns, contains the report envelopes to dispatch; otherwise contains an empty list.</param>
+        /// <returns>An HTTP status code indicating the parse result: 204 for an array (including one whose elements were partly or entirely left out), or 400 for invalid JSON or a payload that is not an array.</returns>
         private int ParseEnvelopeReports(byte[] body, out List<ReportEnvelope> reports)
         {
             reports = [];
@@ -202,28 +266,107 @@ namespace Leviasan.SecurityHeaders.Reporting.Internal
                 JsonElement root = document.RootElement;
                 if (root.ValueKind != JsonValueKind.Array)
                 {
-                    return StatusCodes.Status400BadRequest;
+                    return RejectMalformed("the body is not a JSON array of reports");
                 }
-                if (root.GetArrayLength() > _options.MaxReportsPerRequest)
-                {
-                    return StatusCodes.Status413PayloadTooLarge;
-                }
+                int dropped = 0;
+                int malformed = 0;
+                IEnumerable<IReportHandler> handlers = _handlers[MediaTypeNames.ReportsJson];
                 foreach (JsonElement item in root.EnumerateArray())
                 {
-                    if (item.ValueKind != JsonValueKind.Object
-                        || !item.TryGetProperty("type", out JsonElement type) || type.ValueKind != JsonValueKind.String || type.ValueEquals(""u8)
-                        || !item.TryGetProperty("body", out JsonElement reportBody) || reportBody.ValueKind is not (JsonValueKind.Object or JsonValueKind.Null))
+                    if (!TryReadReport(item, out JsonElement type, out JsonElement reportBody))
                     {
-                        return StatusCodes.Status400BadRequest;
+                        malformed++;
                     }
-                    reports.Add(new ReportEnvelope(type.GetString()!, GetAge(item), GetString(item, "url"), GetString(item, "user_agent"), reportBody.Clone()));
+                    else if (HasHandler(handlers, type))
+                    {
+                        if (reports.Count < _options.MaxReportsPerRequest)
+                        {
+                            reports.Add(new ReportEnvelope(type.GetString()!, GetAge(item), GetString(item, "url"), GetString(item, "user_agent"), reportBody.Clone()));
+                        }
+                        else
+                        {
+                            dropped++;
+                        }
+                    }
+                    else
+                    {
+                        AnnounceUnhandledType(type.GetString()!);
+                    }
+                }
+                if (malformed > 0 || dropped > 0)
+                {
+                    _logger.LogWarning(
+                        "Reporting endpoint '{EndpointName}' processed a delivery partially: {Malformed} malformed reports were skipped and {Dropped} reports over the limit of {MaxReports} per request were dropped",
+                        _name, malformed, dropped, _options.MaxReportsPerRequest);
                 }
                 return StatusCodes.Status204NoContent;
             }
             catch (JsonException)
             {
-                return StatusCodes.Status400BadRequest;
+                return RejectMalformed("the body is not valid JSON");
             }
+        }
+        /// <summary>
+        /// Reads the members that make an element of the delivered array a report.
+        /// </summary>
+        /// <param name="item">The array element.</param>
+        /// <param name="type">When the method returns <see langword="true"/>, the <c>type</c> member: a non-empty string.</param>
+        /// <param name="reportBody">When the method returns <see langword="true"/>, the <c>body</c> member: an object or <see langword="null"/>.</param>
+        /// <returns>
+        /// <see langword="true"/> if the element is an object with a non-empty string <c>type</c> and a <c>body</c> that is an object or <see langword="null"/>;
+        /// otherwise, <see langword="false"/>.
+        /// </returns>
+        private static bool TryReadReport(JsonElement item, out JsonElement type, out JsonElement reportBody)
+        {
+            type = default;
+            reportBody = default;
+            return item.ValueKind == JsonValueKind.Object
+                && item.TryGetProperty("type", out type) && type.ValueKind == JsonValueKind.String && !type.ValueEquals(""u8)
+                && item.TryGetProperty("body", out reportBody) && reportBody.ValueKind is (JsonValueKind.Object or JsonValueKind.Null);
+        }
+        /// <summary>
+        /// Logs, once per type and for at most <see cref="MaxAnnouncedTypes"/> types, that the endpoint has no handler for a report type.
+        /// </summary>
+        /// <remarks>
+        /// The type comes from the request and is the only part of a delivery that is written to the log, so it is announced only when it is a short token:
+        /// an <see href="https://www.rfc-editor.org/rfc/rfc9651.html#section-3.3.4">RFC 9651 token</see> of at most <see cref="MaxAnnouncedTypeLength"/> characters.
+        /// The Reporting API defines a report type as any non-empty string, but every type in use, such as <c>csp-violation</c>, is a token,
+        /// and so is any type a handler is likely to declare; anything else is not the misspelled type of a handler and is left out of the log.
+        /// </remarks>
+        /// <param name="type">The report type as delivered.</param>
+        [SuppressMessage("Performance", "CA1873:Avoid potentially expensive logging")]
+        private void AnnounceUnhandledType(string type)
+        {
+            if (type.Length > MaxAnnouncedTypeLength || !StructuredFieldSyntax.IsValidToken(type))
+            {
+                return;
+            }
+            bool announce;
+            lock (_announcedTypes)
+            {
+                announce = _announcedTypes.Count < MaxAnnouncedTypes && _announcedTypes.Add(type);
+            }
+            if (announce)
+            {
+                _logger.LogInformation("Reporting endpoint '{EndpointName}' has no handler for the report type {ReportType}", _name, type);
+            }
+        }
+        /// <summary>
+        /// Determines whether a handler is registered for a report type.
+        /// </summary>
+        /// <param name="handlers">The handlers of the request media type.</param>
+        /// <param name="type">The <c>type</c> member of the report, a JSON string.</param>
+        /// <returns><see langword="true"/> if the type of one of the handlers equals the report type, compared ordinally; otherwise, <see langword="false"/>.</returns>
+        private static bool HasHandler(IEnumerable<IReportHandler> handlers, JsonElement type)
+        {
+            foreach (IReportHandler handler in handlers)
+            {
+                if (type.ValueEquals(handler.Type))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
         /// <summary>
         /// Reads an optional string member of a JSON object.
@@ -283,7 +426,7 @@ namespace Leviasan.SecurityHeaders.Reporting.Internal
                 JsonElement root = document.RootElement;
                 if (root.ValueKind != JsonValueKind.Object)
                 {
-                    return StatusCodes.Status400BadRequest;
+                    return RejectMalformed("the body is not a JSON object");
                 }
                 long age = GetAge(root);
                 string? url = GetString(root, "url");
@@ -296,7 +439,7 @@ namespace Leviasan.SecurityHeaders.Reporting.Internal
             }
             catch (JsonException)
             {
-                return StatusCodes.Status400BadRequest;
+                return RejectMalformed("the body is not valid JSON");
             }
         }
     }

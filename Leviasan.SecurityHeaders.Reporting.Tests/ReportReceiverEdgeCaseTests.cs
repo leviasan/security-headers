@@ -89,10 +89,23 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
         [InlineData("""[{"type":"x","body":[]}]""")]
         [InlineData("""[{"type":"x","body":"text"}]""")]
         [InlineData("""[{"type":"x","body":1}]""")]
-        [InlineData("""[{"type":"x","body":{}},2]""")]
+        [InlineData("""[2,null,"x"]""")]
+        public async Task Post_WhenReportsAreMalformed_Returns204WithoutDispatch(string json)
+        {
+            RecordingReportHandler handler = new();
+            using IHost host = await StartAsync(handler);
+
+            HttpResponseMessage response = await ReceiverTestHost.SendAsync(host, HttpMethod.Post, "/r", ReceiverTestHost.Reports(json));
+
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+            Assert.Empty(handler.Received);
+        }
+
+        [Theory]
         [InlineData("""{"type":"x","body":{}}""")]
+        [InlineData("\"x\"")]
         [InlineData("")]
-        public async Task Post_WhenReportsAreMalformed_Returns400WithoutDispatch(string json)
+        public async Task Post_WhenBodyIsNotAnArray_Returns400WithoutDispatch(string json)
         {
             RecordingReportHandler handler = new();
             using IHost host = await StartAsync(handler);
@@ -101,6 +114,21 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
 
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
             Assert.Empty(handler.Received);
+        }
+
+        [Theory]
+        [InlineData("""[{"type":"x","body":{}},2]""")]
+        [InlineData("""[2,{"type":"x","body":{}}]""")]
+        [InlineData("""[{"type":"x"},{"type":"x","body":{}},{"body":{}}]""")]
+        public async Task Post_WhenSomeReportsAreMalformed_DispatchesTheOthers(string json)
+        {
+            RecordingReportHandler handler = new();
+            using IHost host = await StartAsync(handler);
+
+            HttpResponseMessage response = await ReceiverTestHost.SendAsync(host, HttpMethod.Post, "/r", ReceiverTestHost.Reports(json));
+
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+            _ = Assert.Single(handler.Received);
         }
 
         [Fact]
@@ -194,17 +222,20 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
         }
 
         [Fact]
-        public async Task Post_WhenReportCountIsAtLimit_IsAcceptedAndOneMoreIsRejected()
+        public async Task Post_WhenReportCountIsAtLimit_AllAreDispatchedAndOneMoreIsDropped()
         {
-            RecordingReportHandler handler = new();
-            using IHost host = await StartAsync(handler, e => e.WithMaxReports(2));
+            RecordingReportHandler atLimit = new();
+            RecordingReportHandler overLimit = new();
+            using IHost first = await StartAsync(atLimit, e => e.WithMaxReports(2));
+            using IHost second = await StartAsync(overLimit, e => e.WithMaxReports(2));
 
-            HttpResponseMessage accepted = await ReceiverTestHost.SendAsync(host, HttpMethod.Post, "/r", ReceiverTestHost.Reports("""[{"type":"x","body":{}},{"type":"x","body":{}}]"""));
-            HttpResponseMessage rejected = await ReceiverTestHost.SendAsync(host, HttpMethod.Post, "/r", ReceiverTestHost.Reports("""[{"type":"x","body":{}},{"type":"x","body":{}},{"type":"x","body":{}}]"""));
+            HttpResponseMessage accepted = await ReceiverTestHost.SendAsync(first, HttpMethod.Post, "/r", ReceiverTestHost.Reports("""[{"type":"x","body":{"n":1}},{"type":"x","body":{"n":2}}]"""));
+            HttpResponseMessage truncated = await ReceiverTestHost.SendAsync(second, HttpMethod.Post, "/r", ReceiverTestHost.Reports("""[{"type":"x","body":{"n":1}},{"type":"x","body":{"n":2}},{"type":"x","body":{"n":3}}]"""));
 
             Assert.Equal(HttpStatusCode.NoContent, accepted.StatusCode);
-            Assert.Equal(HttpStatusCode.RequestEntityTooLarge, rejected.StatusCode);
-            Assert.Equal(2, handler.Received.Count);
+            Assert.Equal(HttpStatusCode.NoContent, truncated.StatusCode);
+            Assert.Equal(new[] { 1, 2 }, atLimit.Received.Select(static x => x.Body.GetProperty("n").GetInt32()));
+            Assert.Equal(new[] { 1, 2 }, overLimit.Received.Select(static x => x.Body.GetProperty("n").GetInt32()));
         }
 
         [Fact]

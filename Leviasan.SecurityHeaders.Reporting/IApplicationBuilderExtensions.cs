@@ -32,6 +32,7 @@ namespace Leviasan.SecurityHeaders.Reporting
         ///     <list type="bullet">
         ///         <item>
         ///             <description>
+        ///                 <see cref="UsePathBaseExtensions.UsePathBase"/> (when the application is not served at the root of the site),
         ///                 <see cref="ExceptionHandlerExtensions.UseExceptionHandler(IApplicationBuilder)"/>,
         ///                 <see cref="HstsBuilderExtensions.UseHsts"/>,
         ///                 <see cref="HttpsPolicyBuilderExtensions.UseHttpsRedirection"/>.
@@ -98,6 +99,14 @@ namespace Leviasan.SecurityHeaders.Reporting
         ///         </item>
         ///     </list>
         ///     <para>
+        ///         The endpoints can be mapped inside a route group (<see cref="EndpointRouteBuilderExtensions.MapGroup(IEndpointRouteBuilder, string)"/>):
+        ///         <see cref="UseReportingEndpoints"/> advertises the path at which each endpoint is actually served, that is the prefix of the group followed by the path of the endpoint.
+        ///         A segment of the prefix can be a required route parameter (for example <c>/{tenant}</c>): it takes its value from the route values of the current request,
+        ///         and the endpoint is left out of the header of a response whose request has no such value.
+        ///         A catch-all, optional or default-valued parameter, or a segment that mixes a parameter with other text, is not supported:
+        ///         the endpoint is advertised without the prefix and an error is logged.
+        ///     </para>
+        ///     <para>
         ///         Endpoints are marked anonymous, exempt from antiforgery validation and excluded from API descriptions by default.
         ///         Requests with another method are answered by routing with 405.
         ///         A POST request from an origin that is neither same-origin nor allowed is rejected with 403.
@@ -117,11 +126,12 @@ namespace Leviasan.SecurityHeaders.Reporting
 
             foreach (LocalDescriptor descriptor in services.GetServices<ReportingEndpointDescriptor>().OfType<LocalDescriptor>())
             {
-                ReportReceiver receiver = new(descriptor.Options, descriptor.Handlers.Select(factory => factory.Invoke(services)), logger);
+                ReportReceiver receiver = new(descriptor.Endpoint.Name, descriptor.Options, descriptor.Handlers.Select(factory => factory.Invoke(services)), logger);
                 IEndpointConventionBuilder endpoint = endpoints.MapMethods(descriptor.Path.Value!, [HttpMethods.Post], receiver.HandleAsync)
                     .AllowAnonymous()
                     .DisableAntiforgery()
-                    .ExcludeFromDescription();
+                    .ExcludeFromDescription()
+                    .WithMetadata(descriptor);
 
                 IEndpointConventionBuilder builder = descriptor.Options.AllowsCrossOrigin
                     ? endpoint.RequireCors(policy => descriptor.Options.ConfigureCorsPolicy(policy))
@@ -147,13 +157,19 @@ namespace Leviasan.SecurityHeaders.Reporting
         ///         An endpoint with the same name and the same URL is not duplicated; the same name with a different URL keeps the existing value and logs an error, so the response is not broken.
         ///     </para>
         ///     <para>
+        ///         The path of a local endpoint is advertised as the browser must request it: the path base of the request (<see cref="HttpRequest.PathBase"/>,
+        ///         for example an IIS virtual directory or <see cref="UsePathBaseExtensions.UsePathBase"/>) and the prefix of the route group in which
+        ///         <see cref="MapReportReceivers"/> is called are prepended to it. The path base is read when the request enters this middleware,
+        ///         so call <see cref="UsePathBaseExtensions.UsePathBase"/> before this method. External endpoints are advertised unchanged.
+        ///     </para>
+        ///     <para>
         ///         This method is independent of <see cref="MapReportReceivers"/>:
         ///         it only advertises endpoints and does not receive reports. Without it, browsers cannot resolve endpoint names.
         ///         It is the only method needed when all endpoints are external.
         ///     </para>
         ///     <para>
         ///         Call it once and early in the pipeline so the header is present on every response, including error pages and static files:
-        ///         after <see cref="ExceptionHandlerExtensions.UseExceptionHandler(IApplicationBuilder)"/>, <see cref="HstsBuilderExtensions.UseHsts"/> and
+        ///         after <see cref="UsePathBaseExtensions.UsePathBase"/>, <see cref="ExceptionHandlerExtensions.UseExceptionHandler(IApplicationBuilder)"/>, <see cref="HstsBuilderExtensions.UseHsts"/> and
         ///         <see cref="HttpsPolicyBuilderExtensions.UseHttpsRedirection"/>, and before <see cref="StaticFileExtensions.UseStaticFiles(IApplicationBuilder)"/>,
         ///         <see cref="EndpointRoutingApplicationBuilderExtensions.UseRouting"/>, authentication and endpoints.
         ///         Calling it more than once is not recommended.

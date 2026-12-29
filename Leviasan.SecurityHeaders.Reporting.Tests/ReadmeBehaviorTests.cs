@@ -143,17 +143,45 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
 
         [Theory]
         [InlineData("""{"type":"t"}""")]
+        [InlineData("""{"type":"t","body":{}}""")]
+        [InlineData("5")]
+        [InlineData("")]
+        public async Task BodyThatIsNotAnArray_Returns400(string body)
+        {
+            using HttpClient client = await CreateClientAsync(e => e.AddHandler(new RecordingHandler()));
+            HttpResponseMessage response = await client.SendAsync(Post(body), TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        }
+
+        [Theory]
         [InlineData("""[{"body":{}}]""")]
         [InlineData("""[{"type":"","body":{}}]""")]
         [InlineData("""[{"type":1,"body":{}}]""")]
         [InlineData("""[{"type":"t","body":5}]""")]
-        public async Task InvalidReportShape_Returns400(string body)
+        [InlineData("""[{"type":"t"}]""")]
+        [InlineData("[5]")]
+        public async Task MalformedReport_IsSkippedAndOtherReportsAreDispatched(string malformed)
         {
-            using HttpClient client = await CreateClientAsync(e => e.AddHandler(new RecordingHandler()));
+            RecordingHandler handler = new();
+            using HttpClient client = await CreateClientAsync(e => e.AddHandler(handler));
+            string body = "[" + string.Join(',', """{"type":"t","body":{"n":1}}""", malformed.Trim('[', ']'), """{"type":"t","body":{"n":2}}""") + "]";
 
             HttpResponseMessage response = await client.SendAsync(Post(body), TestContext.Current.CancellationToken);
 
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+            Assert.Equal(new[] { 1, 2 }, handler.Received.Select(static x => x.Body.GetProperty("n").GetInt32()));
+        }
+
+        [Fact]
+        public async Task OnlyMalformedReports_Returns204WithoutDispatch()
+        {
+            RecordingHandler handler = new();
+            using HttpClient client = await CreateClientAsync(e => e.AddHandler(handler));
+
+            HttpResponseMessage response = await client.SendAsync(Post("""[{"type":"t"},5]"""), TestContext.Current.CancellationToken);
+
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+            Assert.Empty(handler.Received);
         }
 
         [Fact]
@@ -167,13 +195,15 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
         }
 
         [Fact]
-        public async Task TooManyReports_Returns413()
+        public async Task TooManyReports_DispatchesFirstOnesUpToLimitAndReturns204()
         {
-            using HttpClient client = await CreateClientAsync(e => e.WithMaxReports(1).AddHandler(new RecordingHandler()));
+            RecordingHandler handler = new();
+            using HttpClient client = await CreateClientAsync(e => e.WithMaxReports(1).AddHandler(handler));
 
-            HttpResponseMessage response = await client.SendAsync(Post("""[{"type":"t","body":{}},{"type":"t","body":{}}]"""), TestContext.Current.CancellationToken);
+            HttpResponseMessage response = await client.SendAsync(Post("""[{"type":"t","body":{"n":1}},{"type":"t","body":{"n":2}}]"""), TestContext.Current.CancellationToken);
 
-            Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+            Assert.Equal(1, Assert.Single(handler.Received).Body.GetProperty("n").GetInt32());
         }
 
         [Fact]

@@ -105,11 +105,10 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
         }
 
         [Theory]
-        [InlineData("""[{"type":"","body":{}}]""")]
         [InlineData("""{"type":"","body":{}}""")]
         [InlineData("1")]
         [InlineData("null")]
-        public async Task Post_WhenTypeEmptyOrRootNotArray_Returns400(string payload)
+        public async Task Post_WhenRootNotArray_Returns400(string payload)
         {
             using HttpClient client = await CreateClientAsync();
 
@@ -122,8 +121,6 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
         [Theory]
         [InlineData("{}")]
         [InlineData("not json")]
-        [InlineData("""[{"age":1,"body":{}}]""")]
-        [InlineData("""[{"type":"x"}]""")]
         public async Task Post_WhenInvalidPayload_Returns400(string payload)
         {
             using HttpClient client = await CreateClientAsync();
@@ -131,6 +128,20 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
             HttpResponseMessage response = await client.PostAsync("/reports", Json(payload), TestContext.Current.CancellationToken);
 
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Empty(RecordingHandler.Received);
+        }
+
+        [Theory]
+        [InlineData("""[{"type":"","body":{}}]""")]
+        [InlineData("""[{"age":1,"body":{}}]""")]
+        [InlineData("""[{"type":"csp-violation"}]""")]
+        public async Task Post_WhenReportIsMalformed_Returns204WithoutDispatch(string payload)
+        {
+            using HttpClient client = await CreateClientAsync();
+
+            HttpResponseMessage response = await client.PostAsync("/reports", Json(payload), TestContext.Current.CancellationToken);
+
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
             Assert.Empty(RecordingHandler.Received);
         }
 
@@ -145,14 +156,15 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
         }
 
         [Fact]
-        public async Task Post_WhenTooManyReports_Returns413()
+        public async Task Post_WhenTooManyReports_DispatchesUpToLimitAndReturns204()
         {
             using HttpClient client = await CreateClientAsync(e => e.WithMaxReports(1));
             string body = "[" + string.Join(',', ValidBody.Trim('[', ']'), ValidBody.Trim('[', ']')) + "]";
 
             HttpResponseMessage response = await client.PostAsync("/reports", Json(body), TestContext.Current.CancellationToken);
 
-            Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+            _ = Assert.Single(RecordingHandler.Received);
         }
 
         [Fact]

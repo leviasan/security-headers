@@ -19,11 +19,15 @@ namespace Leviasan.SecurityHeaders.Reporting.Internal
         internal const string AnyOrigin = "*";
 
         /// <summary>
-        /// Gets or sets the maximum size of a request body in bytes. The default is 65536.
+        /// Gets or sets the maximum size of a request body in bytes. The default is 524288 (512 KB).
         /// </summary>
-        public int MaxRequestBodySize { get; set; } = 64 * 1024;
+        /// <remarks>
+        /// The browser decides how many reports it sends in one request, and a single report can take several kilobytes (a CSP violation report includes the whole policy),
+        /// so the default has room for <see cref="MaxReportsPerRequest"/> reports of about 5 KB each.
+        /// </remarks>
+        public int MaxRequestBodySize { get; set; } = 512 * 1024;
         /// <summary>
-        /// Gets or sets the maximum number of reports accepted in a single request. The default is 100.
+        /// Gets or sets the maximum number of reports of a single request that are passed to handlers; the reports that follow are dropped. Malformed reports and reports of a type without a handler do not count. The default is 100.
         /// </summary>
         public int MaxReportsPerRequest { get; set; } = 100;
         /// <summary>

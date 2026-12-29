@@ -43,4 +43,4 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
       - name: pack (API compatibility check)
-        run: dotnet pack "${{ steps.package.outputs.project }}" --configuration Release --no-build --output ./artifacts
+        run: dotnet pack security-headers.slnx --configuration Release --no-build --output ./artifacts

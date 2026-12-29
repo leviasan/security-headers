@@ -33,15 +33,21 @@ namespace Leviasan.SecurityHeaders.Reporting
         /// Allows the specified origins to deliver reports cross-origin.
         /// </summary>
         /// <remarks>
-        /// The origins form the framework CORS policy of the endpoint (<see cref="Microsoft.AspNetCore.Cors.Infrastructure.CorsPolicyBuilder.WithOrigins"/>), which also allows
-        /// the <c>POST</c> method and the <c>Content-Type</c> request header, and requires
-        /// <see cref="Microsoft.AspNetCore.Builder.CorsMiddlewareExtensions.UseCors(Microsoft.AspNetCore.Builder.IApplicationBuilder)"/> between routing and the endpoints.
-        /// Each origin is converted to the form in which the browser sends it in the <c>Origin</c> header
-        /// (<see href="https://html.spec.whatwg.org/multipage/browsers.html#ascii-serialisation-of-an-origin">serialization of an origin</see>):
-        /// the scheme and host are lower-cased, an internationalized host is converted to its IDNA (punycode) form, and a default port and a trailing slash are removed
-        /// (<c>HTTPS://App.Example.com:443/</c> → <c>https://app.example.com</c>), so it matches the <c>Origin</c> header exactly.
-        /// The receiver rejects a POST request from any other cross-origin <c>Origin</c> with <c>403</c>.
-        /// The call can be repeated to add more origins; an empty array adds none. The origins are validated before any of them is added.
+        ///     <para>
+        ///         The origins form the framework CORS policy of the endpoint (<see cref="Microsoft.AspNetCore.Cors.Infrastructure.CorsPolicyBuilder.WithOrigins"/>), which also allows
+        ///         the <c>POST</c> method and the <c>Content-Type</c> request header, and requires
+        ///         <see cref="Microsoft.AspNetCore.Builder.CorsMiddlewareExtensions.UseCors(Microsoft.AspNetCore.Builder.IApplicationBuilder)"/> between routing and the endpoints.
+        ///         The receiver rejects a POST request from any other cross-origin <c>Origin</c> with <c>403</c>.
+        ///     </para>
+        ///     <para>
+        ///         Each origin is converted to the form in which the browser sends it in the <c>Origin</c> header
+        ///         (<see href="https://html.spec.whatwg.org/multipage/browsers.html#ascii-serialisation-of-an-origin">serialization of an origin</see>):
+        ///         the scheme and host are lower-cased, an internationalized host is converted to its IDNA (punycode) form, and a default port and a trailing slash are removed
+        ///         (<c>HTTPS://App.Example.com:443/</c> → <c>https://app.example.com</c>), so it matches the <c>Origin</c> header exactly.
+        ///     </para>
+        ///     <para>
+        ///         The call can be repeated to add more origins; an empty array adds none. The origins are validated before any of them is added.
+        ///     </para>
         /// </remarks>
         /// <param name="origins">The origins, for example <c>https://app.example.com</c>.</param>
         /// <exception cref="ArgumentException">
@@ -112,6 +118,10 @@ namespace Leviasan.SecurityHeaders.Reporting
         /// <summary>
         /// Sets the maximum size of a request body in bytes.
         /// </summary>
+        /// <remarks>
+        /// A larger request is rejected with 413 and a warning is logged. The browser decides how many reports it sends in one request,
+        /// and a single report can take several kilobytes, so a small limit loses whole deliveries.
+        /// </remarks>
         /// <param name="bytes">The maximum size of a request body in bytes.</param>
         /// <exception cref="ArgumentOutOfRangeException">The <paramref name="bytes"/> is not positive.</exception>
         public ReportEndpointBuilder WithMaxBodySize(int bytes)
@@ -121,9 +131,13 @@ namespace Leviasan.SecurityHeaders.Reporting
             return this;
         }
         /// <summary>
-        /// Sets the maximum number of reports accepted in a single request.
+        /// Sets the maximum number of reports of a single request that are passed to handlers.
         /// </summary>
-        /// <param name="count">The maximum number of reports accepted in a single request.</param>
+        /// <remarks>
+        /// The reports that follow in the request are dropped, the request is still answered with 204, and a warning is logged.
+        /// Malformed reports, which are skipped, and reports of a type without a handler, which are ignored, do not count.
+        /// </remarks>
+        /// <param name="count">The maximum number of reports of a single request that are passed to handlers.</param>
         /// <exception cref="ArgumentOutOfRangeException">The <paramref name="count"/> is not positive.</exception>
         public ReportEndpointBuilder WithMaxReports(int count)
         {

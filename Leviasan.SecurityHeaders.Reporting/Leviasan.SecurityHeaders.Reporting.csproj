@@ -6,7 +6,7 @@
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <!-- Package/assembly version -->
-    <Version>1.0.2</Version>
+    <Version>1.1.0</Version>
     <!-- API compatibility check against the previous released version; set the baseline after the first release is published -->
     <EnablePackageValidation>true</EnablePackageValidation>
 	<PackageValidationBaselineVersion>1.0.1</PackageValidationBaselineVersion>

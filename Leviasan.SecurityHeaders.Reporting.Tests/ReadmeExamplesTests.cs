@@ -34,6 +34,20 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
             }
         }
 
+        private sealed record DeprecationBody(string? Id, string? Message);
+
+        private sealed class DeprecationHandler(ILogger<DeprecationHandler> logger) : IReportHandler
+        {
+            public string Type => "deprecation";
+
+            public ValueTask HandleAsync(ReportEnvelope report, HttpContext context, CancellationToken cancellationToken)
+            {
+                DeprecationBody? body = report.Body.Deserialize<DeprecationBody>(JsonSerializerOptions.Web);
+                logger.LogWarning("Deprecated feature {Id} used on {Url}: {Message}", body?.Id, report.Url, body?.Message);
+                return ValueTask.CompletedTask;
+            }
+        }
+
         private sealed class VendorReportHandler(ILogger<VendorReportHandler> logger) : IReportHandler
         {
             public string MediaType => "application/vnd.example-report+json";
@@ -141,6 +155,9 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
                         // Handling reports
                         _ = reports.AddEndpoint("csp", "/reports/csp", endpoint => endpoint.AddHandler<CspViolationHandler>());
 
+                        // Report types and endpoint names
+                        _ = reports.AddEndpoint("default", "/reports/default", endpoint => endpoint.AddHandler<DeprecationHandler>());
+
                         // Handler-defined media types
                         _ = reports.AddEndpoint("vendor-in", "/reports/vendor", endpoint => endpoint.AddHandler<VendorReportHandler>());
                     });
@@ -201,6 +218,24 @@ namespace Leviasan.SecurityHeaders.Reporting.Tests
 
             Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
             Assert.Contains("CSP violation on https://example.com/ (age 10 ms): script-src-elem blocked https://evil.example/x.js", logs);
+        }
+
+        [Fact]
+        public async Task DefaultEndpointExample_IsAdvertisedAndReceivesDeprecationReports()
+        {
+            List<string> logs = [];
+            using HttpClient client = await CreateClientAsync(logs);
+
+            HttpResponseMessage page = await client.GetAsync("/", TestContext.Current.CancellationToken);
+            HttpResponseMessage response = await client.PostAsync("/reports/default", ReportsJson("""[{"type":"deprecation","age":27,"url":"https://example.com/","user_agent":"UA","body":{"id":"websql","anticipatedRemoval":"2020-01-01","message":"WebSQL is deprecated and will be removed in Chrome 97 around January 2020","sourceFile":"https://example.com/index.js","lineNumber":1234,"columnNumber":42}}]"""), TestContext.Current.CancellationToken);
+
+            Assert.True(page.Headers.TryGetValues("Reporting-Endpoints", out IEnumerable<string>? values));
+            Assert.Contains("default=\"/reports/default\"", Assert.Single(values), StringComparison.Ordinal);
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+            lock (logs)
+            {
+                Assert.Contains(logs, static m => m.Contains("Deprecated feature websql used on https://example.com/", StringComparison.Ordinal));
+            }
         }
 
         [Fact]

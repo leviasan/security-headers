@@ -15,7 +15,11 @@ namespace Leviasan.SecurityHeaders.Reporting.Internal
     /// <param name="Endpoint">The reporting endpoint represented by the descriptor.</param>
     /// <param name="Options">The reporting behavior and configuration applied to the endpoint.</param>
     /// <param name="Handlers">The factory delegates that create report handlers from an <see cref="IServiceProvider"/>.</param>
-    internal sealed record LocalDescriptor(ReportingEndpoint Endpoint, ReportingEndpointOptions Options, IReadOnlyList<Func<IServiceProvider, IReportHandler>> Handlers) : ReportingEndpointDescriptor(Endpoint)
+    internal sealed record LocalDescriptor(
+        ReportingEndpoint Endpoint,
+        ReportingEndpointOptions Options,
+        IReadOnlyList<Func<IServiceProvider, IReportHandler>> Handlers)
+        : ReportingEndpointDescriptor(Endpoint)
     {
         /// <summary>
         /// Gets the path at which reports are received, in the unescaped form compared with <see cref="HttpRequest.Path"/>.

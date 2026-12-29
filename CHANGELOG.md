@@ -10,10 +10,26 @@ Changes are grouped by package, newest version first.
 
 ## Leviasan.SecurityHeaders.Reporting
 
-### [1.0.2] - YYYY-MM-DD
+### [1.1.0] - 2026-12-29
+
+#### Added
+- The receiver logs a warning for every delivery that it rejects with `400` or `413` and for every delivery from which reports were left out (skipped as malformed or dropped over the limit): the endpoint name, the reason and the counters, one message per request. The content of a report is not logged. Previously these cases were not logged at all.
+- The receiver logs the first report of each type without a handler at the information level (once per type, at most 20 types per endpoint, and only a type that is an RFC 9651 token of up to 64 characters). Such reports are still accepted and ignored; the message shows a handler whose `Type` is misspelled.
+
+#### Fixed
+- `UseReportingEndpoints` advertises a local endpoint with the path at which it is served. Previously the declared path was advertised as is, so the browser posted to another path and the reports were lost with `404` when:
+  - the application has a path base (an IIS virtual directory, `UsePathBase`): an application at `/app` advertised `/reports/main` instead of `/app/reports/main`. The path base of the request is now prepended; it is read when the request enters `UseReportingEndpoints`, so `UsePathBase` must be called before it;
+  - `MapReportReceivers` is called on a route group: `MapGroup("/api").MapReportReceivers()` served `/api/reports/main` and advertised `/reports/main`. The prefix of the group is now prepended. A route parameter of the prefix (`MapGroup("/{tenant}")`) takes its value from the route values of the current request, and the endpoint is left out of the header of a response whose request has no such value. A prefix with a catch-all, optional or default-valued parameter, or with a segment that mixes a parameter with other text, cannot be advertised: the declared path is advertised, as before, and an error is logged.
 
 #### Changed
+- The receiver no longer rejects a whole delivery because of a part of it. The browser treats any response other than `2xx` as a failure of the whole delivery and may retry it, so one element lost all the reports of the request:
+  - a malformed array element (not an object, without a non-empty string `type`, without a `body` member, or with a `body` that is neither an object nor `null`) is skipped, and the other reports are dispatched; the response is `204`. Previously the request got `400` and no report was dispatched;
+  - `WithMaxReports` limits the reports that are passed to handlers: when a request has more of them, the first ones up to the limit are dispatched and the rest are dropped; the response is `204`. Previously the limit applied to all the elements of the array, and a request over it got `413` and no report was dispatched. Skipped malformed elements and reports of a type without a handler do not count toward the limit; the body of a report without a handler is no longer copied.
+
+  A body that is not valid JSON or is not an array still gets `400`, and a body larger than `WithMaxBodySize` still gets `413`.
+- The default `WithMaxBodySize` is 524288 bytes (512 KB) instead of 65536. The old default did not fit the default 100 reports per request: a single report can take several kilobytes (a `csp-violation` report includes the whole policy), so an ordinary delivery got `413`.
 - Update NuGet dependencies to the latest versions, including `Leviasan.StructuredFieldValues` 1.2.0.
+- README: document that `deprecation`, `intervention` and `crash` reports are delivered only to an endpoint named `default`.
 
 ### [1.0.1] - 2026-12-11
 
@@ -60,5 +76,6 @@ Changes are grouped by package, newest version first.
 - Source Link and symbol package (`.snupkg`) for debugging.
 - Tests with 100% line and branch coverage, including a test for every example in the package README.
 
+[Reporting 1.1.0]: https://github.com/leviasan/security-headers/releases/tag/Reporting-v1.1.0
 [Reporting 1.0.1]: https://github.com/leviasan/security-headers/releases/tag/Reporting-v1.0.1
 [Reporting 1.0.0]: https://github.com/leviasan/security-headers/releases/tag/Reporting-v1.0.0
